@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 from google import genai
 from model_validation import validate_model
 from gemini_retry import call_gemini_with_retry
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 import os
 from dotenv import load_dotenv
 
@@ -56,7 +58,7 @@ async def get_agent_response(city_name: str):
     report = WeatherReport.model_validate_json(response.text)
     return report
 
-async def run_weather_agent(city_name: str):
+async def run_weather_agent(city_name: str, tools=None):
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
     
     prompt = f"""Génère un rapport météo pour la ville de {city_name}.
@@ -67,14 +69,12 @@ Réponds UNIQUEMENT avec un JSON valide (sans texte additionnel) au format suiva
     model_id = 'models/gemini-2.5-flash-lite'
     validate_model(client, model_id)
 
-    # On définit l'outil dans la configuration
-    # Gemini 2.0+ gère l'appel d'outil automatique par défaut
     response = await call_gemini_with_retry(
         client,
         prompt,
         model_id,
         config={
-            'tools': [get_mock_weather_api], # Déclaration de l'outil
+            'tools': tools if tools is not None else [get_mock_weather_api],
         }
     )
 
@@ -85,20 +85,42 @@ Réponds UNIQUEMENT avec un JSON valide (sans texte additionnel) au format suiva
         print(f"Erreur lors du parsing JSON pour {city_name} : {e}\nRéponse brute : {response.text}")
         raise
 
-async def main():
-    # Simulation de plusieurs appels d'agents en parallèle
+async def main(methode: str = "sans_outil"):
     cities = ["Québec", "Athènes", "Trois-Pistoles"]
-    
-    print(f"Lancement des requêtes agents...\n")
-    
-    # Exécution concurrente (Task.WhenAll en C#)
-    #tasks = [get_agent_response(city) for city in cities] # sans outil
-    tasks = [run_weather_agent(city) for city in cities] # avec outil intégré dans la config
-    results = await asyncio.gather(*tasks)
+    print(f"Lancement des requêtes agents en mode '{methode}'...\n")
+
+    if methode == "sans_outil":
+        tasks = [get_agent_response(city) for city in cities]
+        results = await asyncio.gather(*tasks)
+    elif methode == "avec_outil":
+        tasks = [run_weather_agent(city) for city in cities]
+        results = await asyncio.gather(*tasks)
+    elif methode == "mcp":
+        server_params = StdioServerParameters(
+            command="python",
+            args=["C:/GItHub/Python_Gemini/my_mcp_server.py"], # Assurez-vous du chemin
+        )
+
+        print("Connexion au serveur MCP...")
+
+        async with stdio_client(server_params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+
+                tools_response = await session.list_tools()
+                mcp_tools = [tool for tool in tools_response.tools]
+
+                print(f"Lancement de l'agent avec {len(mcp_tools)} outils MCP...\n")
+                tasks = [run_weather_agent(city, mcp_tools) for city in cities]
+                results = await asyncio.gather(*tasks)
+    else:
+        raise ValueError(f"Mode inconnu : {methode}")
 
     for r in results:
         status = "🥾 Prêt pour la rando !" if r.is_good_for_hiking else "🏠 Mieux vaut rester au chaud."
         print(f"[{r.city}] {r.temperature}°C, {r.condition}. {status}")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    import sys
+    methode = sys.argv[1] if len(sys.argv) > 1 else "sans_outil"
+    asyncio.run(main(methode))
