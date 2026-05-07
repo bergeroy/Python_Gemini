@@ -1,5 +1,3 @@
-Clé API: AIzaSyDntOg6Wx72A2tNz66FrmgPl0ldpjP4y64
-
 Réponse de models/gemini-flash-latest :
 
 Pour un développeur .NET qui transitionne vers l'IA et les agents en Python, le concept le plus crucial à maîtriser n'est pas seulement une syntaxe, mais un outil qui fait le pont entre la rigueur du C# et la flexibilité de Python : **Pydantic (et le typage statique moderne).**
